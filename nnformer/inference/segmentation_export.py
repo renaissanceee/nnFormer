@@ -77,6 +77,7 @@ def save_segmentation_nifti_from_softmax(segmentation_softmax: Union[str, np.nda
     # current_spacing = dct.get('spacing_after_resampling')
     # original_spacing = dct.get('original_spacing')
 
+
     if np.any([i != j for i, j in zip(np.array(current_shape[1:]), np.array(shape_original_after_cropping))]):
         if force_separate_z is None:
             if get_do_separate_z(properties_dict.get('original_spacing')):
@@ -110,7 +111,8 @@ def save_segmentation_nifti_from_softmax(segmentation_softmax: Union[str, np.nda
         seg_old_spacing = segmentation_softmax
 
     if resampled_npz_fname is not None:
-        np.savez_compressed(resampled_npz_fname, softmax=seg_old_spacing.astype(np.float16))
+        # np.savez_compressed(resampled_npz_fname, softmax=seg_old_spacing.astype(np.float16))
+        np.savez_compressed(resampled_npz_fname, probabilities=seg_old_spacing.astype(np.float16)) # JJ: the same as nnUNet
         # this is needed for ensembling if the nonlinearity is sigmoid
         if region_class_order is not None:
             properties_dict['regions_class_order'] = region_class_order
@@ -126,6 +128,11 @@ def save_segmentation_nifti_from_softmax(segmentation_softmax: Union[str, np.nda
 
     bbox = properties_dict.get('crop_bbox')
 
+    # print("segmentation_softmax", segmentation_softmax.shape) # (4, 136, 171, 144)
+    # print("properties_dict", properties_dict)
+    # print("properties_dict", properties_dict)
+    # asd
+
     if bbox is not None:
         seg_old_size = np.zeros(shape_original_before_cropping)
         for c in range(3):
@@ -140,7 +147,6 @@ def save_segmentation_nifti_from_softmax(segmentation_softmax: Union[str, np.nda
         seg_old_size_postprocessed = seg_postprogess_fn(np.copy(seg_old_size), *seg_postprocess_args)
     else:
         seg_old_size_postprocessed = seg_old_size
-
     seg_resized_itk = sitk.GetImageFromArray(seg_old_size_postprocessed.astype(np.uint8))
     seg_resized_itk.SetSpacing(properties_dict['itk_spacing'])
     seg_resized_itk.SetOrigin(properties_dict['itk_origin'])
@@ -154,7 +160,7 @@ def save_segmentation_nifti_from_softmax(segmentation_softmax: Union[str, np.nda
         seg_resized_itk.SetDirection(properties_dict['itk_direction'])
         sitk.WriteImage(seg_resized_itk, non_postprocessed_fname)
 
-
+    
 def save_segmentation_nifti(segmentation, out_fname, dct, order=1, force_separate_z=None, order_z=0):
     """
     faster and uses less ram than save_segmentation_nifti_from_softmax, but maybe less precise and also does not support

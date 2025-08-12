@@ -15,7 +15,7 @@
 
 from collections import OrderedDict
 from typing import Tuple
-
+import os
 
 import numpy as np
 import torch
@@ -35,7 +35,22 @@ from torch import nn
 from torch.cuda.amp import autocast
 from nnformer.training.learning_rate.poly_lr import poly_lr
 from batchgenerators.utilities.file_and_folder_operations import *
+import shutil
 
+
+def copy_from_Tr_to_Ts_or_Val(val_keys, set_train_folder_img, set_train_folder_label,set_test_folder_img, set_test_folder_label, modalities=4):
+    os.makedirs(set_test_folder_img, exist_ok=True)
+    os.makedirs(set_test_folder_label, exist_ok=True)
+
+    for case_id in val_keys:  # ~ volume
+        for mod in range(modalities):  # ~ images(4-modalities)
+            src_img = join(set_train_folder_img, f"{case_id}_000{mod}.nii.gz")
+            dst_img = join(set_test_folder_img, f"{case_id}_000{mod}.nii.gz")
+            shutil.copy(src_img, dst_img)
+
+        src_label = join(set_train_folder_label, f"{case_id}.nii.gz")  # ~labels
+        dst_label = join(set_test_folder_label, f"{case_id}.nii.gz")
+        shutil.copy(src_label, dst_label)
 
     
 class nnFormerTrainerV2_nnformer_tumor(nnFormerTrainer):
@@ -47,7 +62,7 @@ class nnFormerTrainerV2_nnformer_tumor(nnFormerTrainer):
                  unpack_data=True, deterministic=True, fp16=False):
         super().__init__(plans_file, fold, output_folder, dataset_directory, batch_dice, stage, unpack_data,
                          deterministic, fp16)
-        self.max_num_epochs = 1000
+        self.max_num_epochs = 500 # 1000
         self.initial_lr = 1e-2
         self.deep_supervision_scales = None
         self.ds_loss_weights = None
@@ -105,7 +120,7 @@ class nnFormerTrainerV2_nnformer_tumor(nnFormerTrainer):
                 #mask = np.array([True] + [True if i < net_numpool - 1 else False for i in range(1, net_numpool)])
                 #weights[~mask] = 0
                 weights = weights / weights.sum()
-                print(weights)
+                # print(weights)
                 self.ds_loss_weights = weights
                 # now wrap the loss
                 self.loss = MultipleOutputLoss2(self.loss, self.ds_loss_weights)
@@ -176,12 +191,13 @@ class nnFormerTrainerV2_nnformer_tumor(nnFormerTrainer):
                                 window_size=self.window_size,
                                 deep_supervision=self.deep_supervision)
         if self.load_pretrain_weight:
-            checkpoint = torch.load("/home/xychen/jsguo/weight/tumor_pretrain.model", map_location='cpu')
+            # checkpoint = torch.load("./pretrained/tumor_pretrain.model", map_location='cpu')
+            checkpoint = torch.load("./benchmark_MSD/nnFormer/2d/Task003_tumor/nnFormerTrainerV2_nnformer_tumor__nnFormerPlansv2.1/fold_0/model_final_checkpoint.model", map_location='cpu')
             ck={}
             
             for i in self.network.state_dict():
                 if i in checkpoint:
-                    print(i)
+                    # print(i) # JJ
                     ck.update({i:checkpoint[i]})
                 else:
                     ck.update({i:self.network.state_dict()[i]})
@@ -282,9 +298,7 @@ class nnFormerTrainerV2_nnformer_tumor(nnFormerTrainer):
             with autocast():
                 output = self.network(data)
                 del data
-                
-                l = self.loss(output, target)
-
+                l = self.loss(output, target)# [2,4,128,128,128] [2,1,128,128,128]
             if do_backprop:
                 self.amp_grad_scaler.scale(l).backward()
                 self.amp_grad_scaler.unscale_(self.optimizer)
@@ -295,7 +309,6 @@ class nnFormerTrainerV2_nnformer_tumor(nnFormerTrainer):
             output = self.network(data)
             del data
             l = self.loss(output, target)
-
             if do_backprop:
                 l.backward()
                 torch.nn.utils.clip_grad_norm_(self.network.parameters(), 12)
@@ -319,11 +332,10 @@ class nnFormerTrainerV2_nnformer_tumor(nnFormerTrainer):
         use a random 80:20 data split.
         :return:
         """
-        if self.fold == "all":
-            # if fold==all then we use all images for training and validation
-            tr_keys = val_keys = list(self.dataset.keys())
+        if self.fold == "all": # w/o cross-val
+            tr_keys = ts_keys = list(self.dataset.keys())
         else:
-            splits_file = join(self.dataset_directory, "splits_final.pkl")
+            splits_file = join(self.dataset_directory, "splits_final.pkl")# 'nnFormer_preprocessed/Task003_tumor'
 
             # if the split file does not exist we need to create it
             if not isfile(splits_file):
@@ -440,9 +452,13 @@ class nnFormerTrainerV2_nnformer_tumor(nnFormerTrainer):
        'BRATS_361', 'BRATS_382', 'BRATS_397'])
             if self.fold < len(splits):
                 tr_keys = splits[self.fold]['train']
-                val_keys = splits[self.fold]['val']
-                self.print_to_log_file("This split has %d training and %d validation cases."
-                                       % (len(tr_keys), len(val_keys)))
+                ts_keys = splits[self.fold]['val']
+                ## resplit
+                val_keys, tr_keys = tr_keys[:int(len(tr_keys)*0.1)], tr_keys[int(len(tr_keys)*0.1):]
+                self.print_to_log_file(f"resplit tr:val:ts={len(tr_keys)}:{len(val_keys)}:{len(ts_keys)}")
+                # self.print_to_log_file("This split has %d training and %d validation cases."
+                #                        % (len(tr_keys), len(ts_keys)))
+
             else:
                 self.print_to_log_file("INFO: You requested fold %d for training but splits "
                                        "contain only %d folds. I am now creating a "
@@ -451,19 +467,40 @@ class nnFormerTrainerV2_nnformer_tumor(nnFormerTrainer):
                 rnd = np.random.RandomState(seed=12345 + self.fold)
                 keys = np.sort(list(self.dataset.keys()))
                 idx_tr = rnd.choice(len(keys), int(len(keys) * 0.8), replace=False)
-                idx_val = [i for i in range(len(keys)) if i not in idx_tr]
+                idx_ts = [i for i in range(len(keys)) if i not in idx_tr]
                 tr_keys = [keys[i] for i in idx_tr]
-                val_keys = [keys[i] for i in idx_val]
-                self.print_to_log_file("This random 80:20 split has %d training and %d validation cases."
-                                       % (len(tr_keys), len(val_keys)))
+                ts_keys = [keys[i] for i in idx_ts]
+                val_keys, tr_keys = tr_keys[:int(len(tr_keys)*0.1)], tr_keys[int(len(tr_keys)*0.1):]
+                self.print_to_log_file(f"resplit tr:val:ts={len(tr_keys)}:{len(val_keys)}:{len(ts_keys)}")
+                # self.print_to_log_file("This random 80:20 split has %d training and %d validation cases."
+                #                        % (len(tr_keys), len(val_keys)))
+        raw_root = join(os.environ.get("nnFormer_raw_data_base"),"nnFormer_raw_data/Task003_tumor")
 
+        # copying
+        self.print_to_log_file("Copy 1 fold into Ts ...")
+
+        set_train_folder_img = join(raw_root, "imagesTr") # images
+        set_val_ece_folder_img = join(raw_root, "imagesVal_ece", "fold_" + str(self.fold))
+        set_test_folder_img = join(raw_root, "imagesTs", "fold_" + str(self.fold))
+        set_train_folder_label = join(raw_root, "labelsTr") # labels
+        set_val_ece_folder_label = join(raw_root, "labelsVal_ece", "fold_" + str(self.fold))
+        set_test_folder_label = join(raw_root, "labelsTs", "fold_" + str(self.fold))
+
+        if not os.path.exists(set_val_ece_folder_img): # JJ
+            copy_from_Tr_to_Ts_or_Val(ts_keys, set_train_folder_img, set_train_folder_label, set_test_folder_img,
+                                      set_test_folder_label, modalities=4) ## Ts
+            copy_from_Tr_to_Ts_or_Val(val_keys, set_train_folder_img, set_train_folder_label, set_val_ece_folder_img,
+                                      set_val_ece_folder_label, modalities=4) ## Val_ece
+            asd
+        # import pdb;pdb.set_trace()
         tr_keys.sort()
         val_keys.sort()
+        ts_keys.sort()
         self.dataset_tr = OrderedDict()
         for i in tr_keys:
             self.dataset_tr[i] = self.dataset[i]
         self.dataset_val = OrderedDict()
-        for i in val_keys:
+        for i in ts_keys:
             self.dataset_val[i] = self.dataset[i]
 
     def setup_DA_params(self):

@@ -1,0 +1,15 @@
+
+pretrained/
+__pycache__/
+*.pyc
+*.npz
+*.npy
+*.log
+.env
+
+
+benchmark_MSD/
+build/
+dist/
+nnf/
+nnformer.egg-info/

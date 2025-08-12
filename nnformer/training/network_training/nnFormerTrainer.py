@@ -35,6 +35,7 @@ from nnformer.training.data_augmentation.default_data_augmentation import defaul
     default_2D_augmentation_params, get_default_augmentation, get_patch_size
 from nnformer.training.dataloading.dataset_loading import load_dataset, DataLoader3D, DataLoader2D, unpack_dataset
 from nnformer.training.loss_functions.dice_loss import DC_and_CE_loss
+from nnformer.training.loss_functions.crossentropy import RobustCrossEntropyLoss
 from nnformer.training.network_training.network_trainer import NetworkTrainer
 from nnformer.utilities.nd_softmax import softmax_helper
 from nnformer.utilities.tensor_utilities import sum_tensor
@@ -106,6 +107,7 @@ class nnFormerTrainer(NetworkTrainer):
 
         self.batch_dice = batch_dice
         self.loss = DC_and_CE_loss({'batch_dice': self.batch_dice, 'smooth': 1e-5, 'do_bg': False}, {})
+        # RobustCrossEntropyLoss
 
         self.online_eval_foreground_dc = []
         self.online_eval_tp = []
@@ -287,11 +289,11 @@ class nnFormerTrainer(NetworkTrainer):
             del g
         except Exception as e:
             self.print_to_log_file("Unable to plot network architecture:")
-            self.print_to_log_file(e)
+            # self.print_to_log_file(e)
 
-            self.print_to_log_file("\nprinting the network instead:\n")
-            self.print_to_log_file(self.network)
-            self.print_to_log_file("\n")
+            # self.print_to_log_file("\nprinting the network instead:\n") ## JJ
+            # self.print_to_log_file(self.network)
+            # self.print_to_log_file("\n")
         finally:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
